@@ -850,4 +850,189 @@ describe('Feature F02: Item Catalog, Request, and Custodian Checkout Workflow', 
     const unauthRes = await request(app).get('/api/items?q=Scope');
     expect(unauthRes.status).toBe(401);
   });
+
+  // =========================================================================
+  // SPRINT 3: INVENTORY AUDIT LOG, CSV/JSON EXPORT (F-07) & NFR-03 BENCHMARK
+  // =========================================================================
+
+  // TEST-EXP-01: Custodian Inventory Audit Export CSV & JSON (Sprint 3 / F-07) [FR-12, AC-25]
+  it('TEST-EXP-01: Custodian exports audit log in CSV and JSON formats and rejects invalid format with 400 (F-07)', async () => {
+    const suffix = Date.now();
+    const b2User = await prisma.user.findUnique({ where: { email: 'borrower2@example.com' } });
+    expect(b2User).not.toBeNull();
+    await prisma.loan.deleteMany({ where: { borrowerId: b2User!.id } });
+
+    const item1 = await prisma.item.create({
+      data: {
+        title: `Audit Spectrum Analyzer ${suffix}`,
+        serialNumber: `AUD-SA-${suffix}`,
+        category: 'RF & Wireless',
+        isAvailable: true
+      }
+    });
+    const item2 = await prisma.item.create({
+      data: {
+        title: `Audit Power Supply ${suffix}`,
+        serialNumber: `AUD-PS-${suffix}`,
+        category: 'Power Electronics',
+        isAvailable: false,
+        status: 'MAINTENANCE'
+      }
+    });
+
+    // Create a returned damaged loan and an overdue active loan for rich audit records
+    const pastDueAt = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+    const returnedLoan = await prisma.loan.create({
+      data: {
+        itemId: item2.id,
+        borrowerId: b2User!.id,
+        status: 'RETURNED',
+        conditionGrade: 'DAMAGED',
+        returnNotes: 'Output terminal loose',
+        penaltyFine: 10.0,
+        checkedOutAt: new Date(pastDueAt.getTime() - 7 * 24 * 60 * 60 * 1000),
+        dueAt: pastDueAt,
+        returnedAt: new Date()
+      }
+    });
+
+    const reqRes = await request(app)
+      .post('/api/loans/request')
+      .set('Authorization', `Bearer ${borrower2Token}`)
+      .send({ itemId: item1.id });
+    expect(reqRes.status).toBe(201);
+
+    await request(app)
+      .post(`/api/loans/${reqRes.body.loan.id}/checkout`)
+      .set('Authorization', `Bearer ${custodianToken}`);
+
+    // 1. Default / CSV format export -> 200 OK with text/csv & required headers
+    const csvRes = await request(app)
+      .get('/api/custodian/export?format=csv')
+      .set('Authorization', `Bearer ${custodianToken}`);
+
+    expect(csvRes.status).toBe(200);
+    expect(csvRes.headers['content-type']).toContain('text/csv');
+    expect(csvRes.headers['content-disposition']).toContain('inventory-audit-report.csv');
+    expect(csvRes.text).toContain(
+      'loanId,itemTitle,serialNumber,category,borrowerName,borrowerEmail,status,conditionGrade,penaltyFine,requestedAt,checkedOutAt,dueAt,returnedAt'
+    );
+    expect(csvRes.text).toContain(returnedLoan.id);
+    expect(csvRes.text).toContain(`AUD-SA-${suffix}`);
+    expect(csvRes.text).toContain('DAMAGED');
+
+    // 2. JSON format export -> 200 OK with summary KPIs + records array
+    const jsonRes = await request(app)
+      .get('/api/custodian/export?format=json')
+      .set('Authorization', `Bearer ${custodianToken}`);
+
+    expect(jsonRes.status).toBe(200);
+    expect(jsonRes.body.success).toBe(true);
+    expect(jsonRes.body.summary).toBeDefined();
+    expect(jsonRes.body.summary.totalLoans).toBeGreaterThanOrEqual(2);
+    expect(jsonRes.body.summary.damagedItems).toBeGreaterThanOrEqual(1);
+    expect(jsonRes.body.summary.totalPenaltyFines).toBeGreaterThanOrEqual(10);
+    expect(Array.isArray(jsonRes.body.records)).toBe(true);
+
+    const exportedReturned = jsonRes.body.records.find((r: any) => r.loanId === returnedLoan.id);
+    expect(exportedReturned).toBeDefined();
+    expect(exportedReturned.conditionGrade).toBe('DAMAGED');
+    expect(exportedReturned.penaltyFine).toBe(10);
+    expect(exportedReturned.borrowerEmail).toBe('borrower2@example.com');
+
+    // 3. Invalid format boundary check -> 400 Bad Request (INVALID_FORMAT)
+    const invalidRes = await request(app)
+      .get('/api/custodian/export?format=xml')
+      .set('Authorization', `Bearer ${custodianToken}`);
+
+    expect(invalidRes.status).toBe(400);
+    expect(invalidRes.body.success).toBe(false);
+    expect(invalidRes.body.error.code).toBe('INVALID_FORMAT');
+  });
+
+  // TEST-EXP-02: Audit Export Authentication & Role Protection (Sprint 3 / F-07) [FR-12, NFR-02, AC-26]
+  it('TEST-EXP-02: Protects /api/custodian/export against unauthenticated (401) and Borrower (403) requests (F-07)', async () => {
+    const unauthRes = await request(app).get('/api/custodian/export?format=csv');
+    expect(unauthRes.status).toBe(401);
+
+    const borrowerRes = await request(app)
+      .get('/api/custodian/export?format=json')
+      .set('Authorization', `Bearer ${borrower1Token}`);
+    expect(borrowerRes.status).toBe(403);
+    expect(borrowerRes.body.error.code).toBe('AUTH_FORBIDDEN');
+  });
+
+  // TEST-PERF-01: Local API Latency Verification (NFR-03: < 300ms per core operation)
+  it('TEST-PERF-01: Completes core API operations within 300ms local latency target (NFR-03)', async () => {
+    const b1User = await prisma.user.findUnique({ where: { email: 'borrower1@example.com' } });
+    expect(b1User).not.toBeNull();
+    await prisma.loan.deleteMany({ where: { borrowerId: b1User!.id } });
+
+    const perfItem = await prisma.item.create({
+      data: {
+        title: `Latency Benchmark Unit ${Date.now()}`,
+        serialNumber: `PERF-${Date.now()}`,
+        category: 'Benchmarking',
+        isAvailable: true
+      }
+    });
+
+    const measure = async (fn: () => Promise<any>) => {
+      const start = performance.now();
+      const res = await fn();
+      const elapsedMs = Number((performance.now() - start).toFixed(2));
+      return { res, elapsedMs };
+    };
+
+    const loginOp = await measure(() =>
+      request(app)
+        .post('/api/auth/login')
+        .send({ email: 'borrower1@example.com', password: 'Password123!' })
+    );
+    expect(loginOp.res.status).toBe(200);
+
+    const catalogOp = await measure(() =>
+      request(app)
+        .get('/api/items?q=Benchmark')
+        .set('Authorization', `Bearer ${borrower1Token}`)
+    );
+    expect(catalogOp.res.status).toBe(200);
+
+    const requestOp = await measure(() =>
+      request(app)
+        .post('/api/loans/request')
+        .set('Authorization', `Bearer ${borrower1Token}`)
+        .send({ itemId: perfItem.id })
+    );
+    expect(requestOp.res.status).toBe(201);
+
+    const checkoutOp = await measure(() =>
+      request(app)
+        .post(`/api/loans/${requestOp.res.body.loan.id}/checkout`)
+        .set('Authorization', `Bearer ${custodianToken}`)
+    );
+    expect(checkoutOp.res.status).toBe(200);
+
+    const exportOp = await measure(() =>
+      request(app)
+        .get('/api/custodian/export?format=csv')
+        .set('Authorization', `Bearer ${custodianToken}`)
+    );
+    expect(exportOp.res.status).toBe(200);
+
+    const timings = {
+      loginMs: loginOp.elapsedMs,
+      catalogSearchMs: catalogOp.elapsedMs,
+      loanRequestMs: requestOp.elapsedMs,
+      checkoutMs: checkoutOp.elapsedMs,
+      auditExportMs: exportOp.elapsedMs
+    };
+    console.log('[NFR-03 Benchmark]', JSON.stringify(timings));
+
+    expect(timings.loginMs).toBeLessThan(300);
+    expect(timings.catalogSearchMs).toBeLessThan(300);
+    expect(timings.loanRequestMs).toBeLessThan(300);
+    expect(timings.checkoutMs).toBeLessThan(300);
+    expect(timings.auditExportMs).toBeLessThan(300);
+  });
 });
