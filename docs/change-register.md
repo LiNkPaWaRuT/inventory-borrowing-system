@@ -19,4 +19,6 @@ This register tracks all architectural baseline changes, maintenance findings, a
 - **Lab 6 Corrective Maintenance Commit (`DEF-01`):** `6a19bd1a66275c977f62e8ea5b106263725cf9a9` (`6a19bd1`)
 - **Lab 7 Adaptive Maintenance Commit (`BR-04`):** `9ac54728d8b671a5323a17e089d81d22227d8db8` (`9ac5472`)
 - **Deliverable 2 Integrated Release (`F-03`, `F-04`, `F-05`):** `d1e7d31` (`PR #55`, tag `v1.2.0-sprint2`)
-- **Sprint 3 Final Contract Baseline:** Branch `docs/fd-01-sprint3-final-contracts` (`[FD-01]`)
+- **Sprint 3 Final Contract Baseline:** Branch `docs/fd-01-sprint3-final-contracts` (`PR #61`, `31571e0`)
+- **Sprint 3 Final Feature Integration (`F-06`, `F-07`, `NFR-03`):** `staging` (`PR #62` + `PR #63` at `4c34ee8`, 30/30 Vitest tests passing)
+- **Final Release Candidate:** `v1.3.0-final` (pending Release PR `staging -> main` in `[FD-04]`)
