@@ -755,4 +755,99 @@ describe('Feature F02: Item Catalog, Request, and Custodian Checkout Workflow', 
     const loanForAvail = await prisma.loan.findFirst({ where: { itemId: itemAvailable.id } });
     expect(loanForAvail).toBeNull();
   });
+
+  // ==========================================
+  // SPRINT 3: CATALOG SEARCH & FILTERING (F-06)
+  // ==========================================
+
+  // TEST-SRC-01: Catalog Keyword Search (Sprint 3 / F-06) [FR-11, AC-23]
+  it('TEST-SRC-01: Filters catalog items case-insensitively by title, serialNumber, or category (F-06)', async () => {
+    const suffix = Date.now();
+    await prisma.item.createMany({
+      data: [
+        {
+          title: `Rigol Oscilloscope DS1054Z ${suffix}`,
+          serialNumber: `RIG-SN-${suffix}`,
+          category: 'Electronics Lab',
+          isAvailable: true
+        },
+        {
+          title: `Saleae Logic Pro 16 ${suffix}`,
+          serialNumber: `LOG-SN-${suffix}`,
+          category: 'Embedded Systems',
+          isAvailable: true
+        }
+      ]
+    });
+
+    // 1. Search by title keyword (case-insensitive)
+    const titleRes = await request(app)
+      .get(`/api/items?q=oscilloscope`)
+      .set('Authorization', `Bearer ${borrower1Token}`);
+    expect(titleRes.status).toBe(200);
+    expect(titleRes.body.items.some((i: any) => i.serialNumber === `RIG-SN-${suffix}`)).toBe(true);
+    expect(titleRes.body.items.every((i: any) =>
+      i.title.toLowerCase().includes('oscilloscope') ||
+      i.serialNumber.toLowerCase().includes('oscilloscope') ||
+      i.category.toLowerCase().includes('oscilloscope')
+    )).toBe(true);
+
+    // 2. Search by serial number keyword
+    const snRes = await request(app)
+      .get(`/api/items?q=LOG-SN-${suffix}`)
+      .set('Authorization', `Bearer ${custodianToken}`);
+    expect(snRes.status).toBe(200);
+    expect(snRes.body.items.length).toBe(1);
+    expect(snRes.body.items[0].serialNumber).toBe(`LOG-SN-${suffix}`);
+
+    // 3. Non-matching search yields empty array cleanly
+    const emptyRes = await request(app)
+      .get(`/api/items?q=NONEXISTENT_QUERY_${suffix}`)
+      .set('Authorization', `Bearer ${borrower1Token}`);
+    expect(emptyRes.status).toBe(200);
+    expect(emptyRes.body.items).toEqual([]);
+  });
+
+  // TEST-SRC-02: Catalog Category/Status Filter & Auth/Validation Guard (Sprint 3 / F-06) [FR-11, NFR-02, AC-24]
+  it('TEST-SRC-02: Filters catalog by status/category and enforces validation (400) & auth (401) (F-06)', async () => {
+    const suffix = Date.now();
+    await prisma.item.create({
+      data: {
+        title: `Damaged Scope Unit ${suffix}`,
+        serialNumber: `MAINT-${suffix}`,
+        category: `SpecialCat-${suffix}`,
+        isAvailable: false,
+        status: 'MAINTENANCE'
+      }
+    });
+    await prisma.item.create({
+      data: {
+        title: `Healthy Scope Unit ${suffix}`,
+        serialNumber: `AVAIL-${suffix}`,
+        category: `SpecialCat-${suffix}`,
+        isAvailable: true,
+        status: 'AVAILABLE'
+      }
+    });
+
+    // 1. Filter by status=MAINTENANCE & category
+    const maintRes = await request(app)
+      .get(`/api/items?status=MAINTENANCE&category=SpecialCat-${suffix}`)
+      .set('Authorization', `Bearer ${borrower1Token}`);
+    expect(maintRes.status).toBe(200);
+    expect(maintRes.body.items.length).toBe(1);
+    expect(maintRes.body.items[0].serialNumber).toBe(`MAINT-${suffix}`);
+    expect(maintRes.body.items[0].catalogStatus).toBe('MAINTENANCE');
+
+    // 2. Invalid status query -> 400 Bad Request (INVALID_FILTER)
+    const invalidRes = await request(app)
+      .get('/api/items?status=INVALID_ENUM')
+      .set('Authorization', `Bearer ${borrower1Token}`);
+    expect(invalidRes.status).toBe(400);
+    expect(invalidRes.body.error.code).toBe('INVALID_FILTER');
+
+    // 3. Unauthenticated filtered request -> 401 Unauthorized (NFR-02)
+    const unauthRes = await request(app).get('/api/items?q=Scope');
+    expect(unauthRes.status).toBe(401);
+  });
 });

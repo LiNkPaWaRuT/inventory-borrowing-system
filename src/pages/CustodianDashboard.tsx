@@ -1,5 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
+import {
+  buildItemsQueryUrl,
+  CatalogFilterBar,
+  CatalogStatusBadge,
+  CatalogStatusType
+} from '../components/CatalogControls';
 
 interface Borrower {
   id: string;
@@ -14,7 +20,7 @@ interface Item {
   serialNumber: string;
   category: string;
   isAvailable: boolean;
-  status?: string;
+  catalogStatus?: CatalogStatusType;
 }
 
 interface Loan {
@@ -40,6 +46,10 @@ export const CustodianDashboard: React.FC = () => {
   const { token } = useAuth();
   const [loans, setLoans] = useState<Loan[]>([]);
   const [items, setItems] = useState<Item[]>([]);
+  const [categories, setCategories] = useState<string[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('ALL');
+  const [selectedStatus, setSelectedStatus] = useState('ALL');
   const [loading, setLoading] = useState(true);
   const [processingLoanId, setProcessingLoanId] = useState<string | null>(null);
   const [returnModalLoan, setReturnModalLoan] = useState<Loan | null>(null);
@@ -47,29 +57,49 @@ export const CustodianDashboard: React.FC = () => {
   const [returnNotes, setReturnNotes] = useState('');
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     try {
       setLoading(true);
+      const itemsUrl = buildItemsQueryUrl(searchQuery, selectedCategory, selectedStatus);
       const [loansRes, itemsRes] = await Promise.all([
         fetch('/api/custodian/loans', { headers: { Authorization: `Bearer ${token}` } }),
-        fetch('/api/items', { headers: { Authorization: `Bearer ${token}` } })
+        fetch(itemsUrl, { headers: { Authorization: `Bearer ${token}` } })
       ]);
 
       const loansData = await loansRes.json();
       const itemsData = await itemsRes.json();
 
       if (loansData.success) setLoans(loansData.loans);
-      if (itemsData.success) setItems(itemsData.items);
+      if (!itemsRes.ok || !itemsData.success) {
+        throw new Error(itemsData.error?.message || 'Failed to fetch department inventory.');
+      }
+
+      setItems(itemsData.items);
+      if (itemsData.items.length > 0) {
+        setCategories((prev) => {
+          const merged = new Set([...prev, ...itemsData.items.map((item: Item) => item.category)]);
+          return Array.from(merged).sort();
+        });
+      }
     } catch (err: any) {
       setFeedback({ type: 'error', message: err.message || 'Failed to fetch custodian operations data.' });
     } finally {
       setLoading(false);
     }
-  };
+  }, [token, searchQuery, selectedCategory, selectedStatus]);
 
   useEffect(() => {
-    fetchData();
-  }, [token]);
+    const timer = setTimeout(() => {
+      fetchData();
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [fetchData]);
+
+  const handleClearFilters = () => {
+    setSearchQuery('');
+    setSelectedCategory('ALL');
+    setSelectedStatus('ALL');
+  };
 
   const handleCheckout = async (loanId: string, itemTitle: string, borrowerName: string) => {
     setFeedback(null);
@@ -472,6 +502,40 @@ export const CustodianDashboard: React.FC = () => {
           Real-time exclusivity and availability status across all department assets.
         </p>
 
+        <CatalogFilterBar
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          selectedCategory={selectedCategory}
+          onCategoryChange={setSelectedCategory}
+          selectedStatus={selectedStatus}
+          onStatusChange={setSelectedStatus}
+          categories={categories}
+          onClearFilters={handleClearFilters}
+          totalDisplayed={items.length}
+        />
+
+        {loading ? (
+          <p style={{ color: '#64748b', fontSize: '14px' }}>Loading department inventory...</p>
+        ) : items.length === 0 ? (
+          <div style={{ padding: '20px', textAlign: 'center', color: '#64748b', fontSize: '14px' }}>
+            <p style={{ margin: '0 0 10px 0' }}>No department assets match the current search or filter criteria.</p>
+            <button
+              type="button"
+              onClick={handleClearFilters}
+              style={{
+                padding: '6px 14px',
+                fontSize: '13px',
+                fontWeight: 600,
+                borderRadius: '6px',
+                border: '1px solid #cbd5e1',
+                background: '#f8fafc',
+                cursor: 'pointer'
+              }}
+            >
+              Clear Filters
+            </button>
+          </div>
+        ) : (
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '14px' }}>
             <thead>
@@ -489,38 +553,14 @@ export const CustodianDashboard: React.FC = () => {
                   <td style={{ padding: '12px', color: '#64748b', fontFamily: 'monospace' }}>{item.serialNumber}</td>
                   <td style={{ padding: '12px', color: '#475569' }}>{item.category}</td>
                   <td style={{ padding: '12px' }}>
-                    <span
-                      style={{
-                        padding: '3px 8px',
-                        borderRadius: '12px',
-                        fontSize: '12px',
-                        fontWeight: 600,
-                        background:
-                          item.status === 'MAINTENANCE'
-                            ? '#fee2e2'
-                            : item.isAvailable
-                            ? '#dcfce7'
-                            : '#fee2e2',
-                        color:
-                          item.status === 'MAINTENANCE'
-                            ? '#b91c1c'
-                            : item.isAvailable
-                            ? '#15803d'
-                            : '#b91c1c'
-                      }}
-                    >
-                      {item.status === 'MAINTENANCE'
-                        ? '⚠️ Maintenance'
-                        : item.isAvailable
-                        ? '● Available'
-                        : '○ Checked Out'}
-                    </span>
+                    <CatalogStatusBadge catalogStatus={item.catalogStatus} isAvailable={item.isAvailable} />
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+        )}
       </section>
     </div>
   );

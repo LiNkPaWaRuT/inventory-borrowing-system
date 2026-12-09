@@ -1,5 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
+import {
+  buildItemsQueryUrl,
+  CatalogFilterBar,
+  CatalogStatusBadge,
+  CatalogStatusType
+} from '../components/CatalogControls';
 
 interface Item {
   id: string;
@@ -8,7 +14,7 @@ interface Item {
   category: string;
   isAvailable: boolean;
   hasPendingOrActiveLoan?: boolean;
-  catalogStatus?: 'AVAILABLE' | 'PENDING_APPROVAL' | 'CHECKED_OUT';
+  catalogStatus?: CatalogStatusType;
 }
 
 interface Loan {
@@ -31,6 +37,10 @@ interface Loan {
 export const BorrowerDashboard: React.FC = () => {
   const { token } = useAuth();
   const [items, setItems] = useState<Item[]>([]);
+  const [categories, setCategories] = useState<string[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('ALL');
+  const [selectedStatus, setSelectedStatus] = useState('ALL');
   const [myLoans, setMyLoans] = useState<Loan[]>([]);
   const [loading, setLoading] = useState(true);
   const [submittingItemId, setSubmittingItemId] = useState<string | null>(null);
@@ -38,29 +48,49 @@ export const BorrowerDashboard: React.FC = () => {
   const [batchSubmitting, setBatchSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     try {
       setLoading(true);
+      const itemsUrl = buildItemsQueryUrl(searchQuery, selectedCategory, selectedStatus);
       const [itemsRes, loansRes] = await Promise.all([
-        fetch('/api/items', { headers: { Authorization: `Bearer ${token}` } }),
+        fetch(itemsUrl, { headers: { Authorization: `Bearer ${token}` } }),
         fetch('/api/loans/my-loans', { headers: { Authorization: `Bearer ${token}` } })
       ]);
 
       const itemsData = await itemsRes.json();
       const loansData = await loansRes.json();
 
-      if (itemsData.success) setItems(itemsData.items);
+      if (!itemsRes.ok || !itemsData.success) {
+        throw new Error(itemsData.error?.message || 'Failed to fetch catalog items.');
+      }
+
+      setItems(itemsData.items);
+      if (itemsData.items.length > 0) {
+        setCategories((prev) => {
+          const merged = new Set([...prev, ...itemsData.items.map((item: Item) => item.category)]);
+          return Array.from(merged).sort();
+        });
+      }
       if (loansData.success) setMyLoans(loansData.loans);
     } catch (err: any) {
       setFeedback({ type: 'error', message: err.message || 'Failed to fetch inventory data.' });
     } finally {
       setLoading(false);
     }
-  };
+  }, [token, searchQuery, selectedCategory, selectedStatus]);
 
   useEffect(() => {
-    fetchData();
-  }, [token]);
+    const timer = setTimeout(() => {
+      fetchData();
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [fetchData]);
+
+  const handleClearFilters = () => {
+    setSearchQuery('');
+    setSelectedCategory('ALL');
+    setSelectedStatus('ALL');
+  };
 
   const handleRequestBorrow = async (itemId: string, title: string) => {
     setFeedback(null);
@@ -285,8 +315,39 @@ export const BorrowerDashboard: React.FC = () => {
           </div>
         )}
 
+        <CatalogFilterBar
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          selectedCategory={selectedCategory}
+          onCategoryChange={setSelectedCategory}
+          selectedStatus={selectedStatus}
+          onStatusChange={setSelectedStatus}
+          categories={categories}
+          onClearFilters={handleClearFilters}
+          totalDisplayed={items.length}
+        />
+
         {loading ? (
           <p style={{ color: '#64748b', fontSize: '14px' }}>Loading catalog...</p>
+        ) : items.length === 0 ? (
+          <div style={{ padding: '20px', textAlign: 'center', color: '#64748b', fontSize: '14px' }}>
+            <p style={{ margin: '0 0 10px 0' }}>No inventory items match the current search or filter criteria.</p>
+            <button
+              type="button"
+              onClick={handleClearFilters}
+              style={{
+                padding: '6px 14px',
+                fontSize: '13px',
+                fontWeight: 600,
+                borderRadius: '6px',
+                border: '1px solid #cbd5e1',
+                background: '#f8fafc',
+                cursor: 'pointer'
+              }}
+            >
+              Clear Filters
+            </button>
+          </div>
         ) : (
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '14px' }}>
@@ -317,33 +378,7 @@ export const BorrowerDashboard: React.FC = () => {
                     <td style={{ padding: '12px', color: '#64748b', fontFamily: 'monospace' }}>{item.serialNumber}</td>
                     <td style={{ padding: '12px', color: '#475569' }}>{item.category}</td>
                     <td style={{ padding: '12px' }}>
-                      <span
-                        style={{
-                          display: 'inline-block',
-                          padding: '3px 8px',
-                          borderRadius: '12px',
-                          fontSize: '12px',
-                          fontWeight: 600,
-                          background:
-                            item.catalogStatus === 'PENDING_APPROVAL'
-                              ? '#fef3c7'
-                              : item.isAvailable
-                              ? '#dcfce7'
-                              : '#fee2e2',
-                          color:
-                            item.catalogStatus === 'PENDING_APPROVAL'
-                              ? '#b45309'
-                              : item.isAvailable
-                              ? '#15803d'
-                              : '#b91c1c'
-                        }}
-                      >
-                        {item.catalogStatus === 'PENDING_APPROVAL'
-                          ? '● Pending Review'
-                          : item.isAvailable
-                          ? '● Available'
-                          : '○ Checked Out'}
-                      </span>
+                      <CatalogStatusBadge catalogStatus={item.catalogStatus} isAvailable={item.isAvailable} />
                     </td>
                     <td style={{ padding: '12px', textAlign: 'right' }}>
                       <button
