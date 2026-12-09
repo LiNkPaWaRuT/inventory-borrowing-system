@@ -2,28 +2,28 @@
 
 This matrix establishes complete traceability from Baseline Requirements (FR, BR, NFR) to Features, Planned Sprints, Acceptance Criteria (AC), and Software Test Specifications (STS).
 
-| Req ID | Requirement Summary | Feature ID | Feature Title | Target Sprint | Acceptance Criteria (AC) | Test Specification (STS) | Verification Method |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **FR-01** | User authentication with login/logout | `F-01` | Auth & Access Control | Sprint 1 | `AC-01`, `AC-02`, `AC-03` | `TEST-AUTH-01`, `TEST-AUTH-02` | Automated API (Supertest) + UI |
-| **FR-02** | Current user identity & role resolution | `F-01` | Auth & Access Control | Sprint 1 | `AC-01`, `AC-04` | `TEST-AUTH-03` | Automated API (Supertest) |
-| **FR-03** | Browse catalog with availability state | `F-02` | Item Catalog & Request | Sprint 1 | `AC-07` | `TEST-LOAN-01` | Automated API + React UI |
-| **FR-04** | Borrower submits loan request | `F-02` | Item Catalog & Request | Sprint 1 | `AC-08` | `TEST-LOAN-01` | Automated API + Integration Test |
-| **FR-05** | Custodian approves checkout | `F-02` | Item Catalog & Request | Sprint 1 | `AC-12` | `TEST-LOAN-03` | Automated API + Integration Test |
-| **FR-06** | Borrower views personal loans | `F-02` | Item Catalog & Request | Sprint 1 | `AC-08`, `AC-11` | `TEST-LOAN-05` | Automated API + React UI |
-| **FR-07** | Custodian views all system loans | `F-02` | Item Catalog & Request | Sprint 1 | `AC-12` | `TEST-LOAN-03` | Automated API + React UI |
-| **BR-01** | Single-item exclusivity (no double-book) | `F-02` | Item Catalog & Request | Sprint 1 | `AC-09` | `TEST-LOAN-02` | Automated API (Supertest) |
-| **BR-02** | Prevent duplicate active loans for item | `F-02` | Item Catalog & Request | Sprint 1 | `AC-10` | `TEST-LOAN-02` | Automated API (Supertest) |
-| **BR-03** | Role segregation (Custodian only checkout)| `F-01`, `F-02` | Auth & Loan Workflow | Sprint 1 | `AC-05` | `TEST-LOAN-04` | Automated API (Supertest) |
-| **BR-04** | Per-borrower concurrent loan quota (max 2)| `F-02` | Loan Request Lifecycle | Lab 7 (Maint) | `AC-13`, `AC-14` | `TEST-L7-01` | Automated API Integration Test |
-| **BR-05** | Ownership isolation (cross-borrower block)| `F-02` | Item Catalog & Request | Sprint 1 | `AC-11` | `TEST-LOAN-05` | Automated API (Supertest) |
-| **NFR-01** | Passwords hashed using bcrypt | `F-01` | Auth & Access Control | Sprint 1 | `AC-06` | `TEST-AUTH-05` | Automated Unit Test (Prisma seed/hash) |
-| **NFR-02** | Protected routes reject unauthenticated | `F-01` | Auth & Access Control | Sprint 1 | `AC-04` | `TEST-AUTH-03` | Automated API (Supertest) |
-| **NFR-03** | API responses within 300ms | `F-01`, `F-02` | System Baseline | Sprint 1 | `AC-01`, `AC-08` | `TEST-PERF-01` | Automated Benchmark / Test suite timing |
-| **FR-08** | Equipment return & condition grading | `F-03` | Return & Check-in | Sprint 2 | `AC-15`, `AC-16`, `AC-17` | `TEST-RET-01`, `TEST-RET-02`, `TEST-RET-03` | Automated API (Supertest) + UI |
-| **FR-09** | Due dates & overdue calculation | `F-04` | Due Date Management | Sprint 2 | `AC-18`, `AC-19` | `TEST-DUE-01`, `TEST-DUE-02`, `TEST-DUE-03` | Automated Unit/API + UI |
-| **FR-10** | Multi-item batch borrowing | `F-05` | Batch Borrowing | Sprint 3 | `AC-20`, `AC-21`, `AC-22` | `TEST-BAT-01`, `TEST-BAT-02`, `TEST-BAT-03` | Automated API + UI |
-| **FR-11** | Item search and category/status filtering | `F-06` | Catalog Search & Filter | Sprint 3 | `AC-23`, `AC-24` | `TEST-SRC-01`, `TEST-SRC-02` | Automated API (Supertest) + React UI |
-| **FR-12** | Audit log & inventory reporting export | `F-07` | Inventory Audit & Export | Sprint 3 | `AC-25`, `AC-26` | `TEST-EXP-01`, `TEST-EXP-02` | Automated API (Supertest) + React UI |
+| Req ID | Requirement Summary | Feature ID | Feature Title | Target Sprint | Acceptance Criteria (AC) | Test Specification (STS) | Verification Method | Final Result |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :---: |
+| **FR-01** | User authentication with login/logout | `F-01` | Auth & Access Control | Sprint 1 | `AC-01`, `AC-02`, `AC-03` | `TEST-AUTH-01`, `TEST-AUTH-02` | Automated API (Supertest) + UI | **PASS** |
+| **FR-02** | Current user identity & role resolution | `F-01` | Auth & Access Control | Sprint 1 | `AC-01`, `AC-04` | `TEST-AUTH-03` | Automated API (Supertest) | **PASS** |
+| **FR-03** | Browse catalog with availability state | `F-02` | Item Catalog & Request | Sprint 1 | `AC-07` | `TEST-LOAN-01`, `TEST-DEF-01` | Automated API + React UI | **PASS** |
+| **FR-04** | Borrower submits loan request | `F-02` | Item Catalog & Request | Sprint 1 | `AC-08`, `AC-13` | `TEST-LOAN-01`, `TEST-L7-01` | Automated API + Integration Test | **PASS** |
+| **FR-05** | Custodian approves checkout | `F-02` | Item Catalog & Request | Sprint 1 | `AC-12` | `TEST-LOAN-03` | Automated API + Integration Test | **PASS** |
+| **FR-06** | Borrower views personal loans | `F-02` | Item Catalog & Request | Sprint 1 | `AC-08`, `AC-11` | `TEST-LOAN-05` | Automated API + React UI | **PASS** |
+| **FR-07** | Custodian views all system loans | `F-02` | Item Catalog & Request | Sprint 1 | `AC-12` | `TEST-LOAN-03` | Automated API + React UI | **PASS** |
+| **BR-01** | Single-item exclusivity (no double-book) | `F-02` | Item Catalog & Request | Sprint 1 | `AC-09` | `TEST-LOAN-02`, `TEST-BAT-03` | Automated API (Supertest) | **PASS** |
+| **BR-02** | Prevent duplicate active loans for item | `F-02` | Item Catalog & Request | Sprint 1 | `AC-10` | `TEST-LOAN-02` | Automated API (Supertest) | **PASS** |
+| **BR-03** | Role segregation (Custodian only checkout)| `F-01`, `F-02` | Auth & Loan Workflow | Sprint 1 | `AC-05` | `TEST-LOAN-04`, `TEST-AUTH-04` | Automated API (Supertest) | **PASS** |
+| **BR-04** | Per-borrower concurrent loan quota (max 2)| `F-02`, `F-05` | Loan Request Lifecycle | Lab 7 (Maint) | `AC-13`, `AC-14`, `AC-21` | `TEST-L7-01`, `TEST-BAT-02` | Automated API Integration Test | **PASS** |
+| **BR-05** | Ownership isolation (cross-borrower block)| `F-02` | Item Catalog & Request | Sprint 1 | `AC-11` | `TEST-LOAN-05` | Automated API (Supertest) | **PASS** |
+| **NFR-01** | Passwords hashed using bcrypt | `F-01` | Auth & Access Control | Sprint 1 | `AC-06` | `TEST-AUTH-05` | Automated Unit Test (Prisma seed/hash) | **PASS** |
+| **NFR-02** | Protected routes reject unauthenticated | `F-01`, `F-06`, `F-07` | System-wide Auth | Sprint 1–3 | `AC-04`, `AC-24`, `AC-26` | `TEST-AUTH-03`, `TEST-SRC-02`, `TEST-EXP-02` | Automated API (Supertest) | **PASS** |
+| **NFR-03** | API responses within 300ms | `F-01`–`F-07` | System Baseline | Sprint 1–3 | `< 300ms` local latency | `TEST-PERF-01` | Automated Benchmark (`login: 54.75ms`, `search: 3.91ms`, `request: 4.85ms`, `checkout: 3.93ms`, `export: 5.72ms`) | **PASS** |
+| **FR-08** | Equipment return & condition grading | `F-03` | Return & Check-in | Sprint 2 | `AC-15`, `AC-16`, `AC-17` | `TEST-RET-01`, `TEST-RET-02`, `TEST-RET-03` | Automated API (Supertest) + UI | **PASS** |
+| **FR-09** | Due dates & overdue calculation | `F-04` | Due Date Management | Sprint 2 | `AC-18`, `AC-19` | `TEST-DUE-01`, `TEST-DUE-02`, `TEST-DUE-03` | Automated Unit/API + UI | **PASS** |
+| **FR-10** | Multi-item batch borrowing | `F-05` | Batch Borrowing | Sprint 3 | `AC-20`, `AC-21`, `AC-22` | `TEST-BAT-01`, `TEST-BAT-02`, `TEST-BAT-03` | Automated API + UI | **PASS** |
+| **FR-11** | Item search and category/status filtering | `F-06` | Catalog Search & Filter | Sprint 3 | `AC-23`, `AC-24` | `TEST-SRC-01`, `TEST-SRC-02` | Automated API (Supertest) + React UI | **PASS** |
+| **FR-12** | Audit log & inventory reporting export | `F-07` | Inventory Audit & Export | Sprint 3 | `AC-25`, `AC-26` | `TEST-EXP-01`, `TEST-EXP-02` | Automated API (Supertest) + React UI | **PASS** |
 
 ---
 
