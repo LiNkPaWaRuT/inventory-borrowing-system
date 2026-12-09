@@ -1,5 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
+import {
+  buildItemsQueryUrl,
+  CatalogFilterBar,
+  CatalogStatusBadge,
+  CatalogStatusType
+} from '../components/CatalogControls';
 
 interface Borrower {
   id: string;
@@ -14,7 +20,7 @@ interface Item {
   serialNumber: string;
   category: string;
   isAvailable: boolean;
-  status?: string;
+  catalogStatus?: CatalogStatusType;
 }
 
 interface Loan {
@@ -36,10 +42,25 @@ interface Loan {
   borrower: Borrower;
 }
 
+interface AuditSummary {
+  totalLoans: number;
+  activeLoans: number;
+  overdueLoans: number;
+  returnedLoans: number;
+  damagedItems: number;
+  totalPenaltyFines: number;
+}
+
 export const CustodianDashboard: React.FC = () => {
   const { token } = useAuth();
   const [loans, setLoans] = useState<Loan[]>([]);
   const [items, setItems] = useState<Item[]>([]);
+  const [categories, setCategories] = useState<string[]>([]);
+  const [auditSummary, setAuditSummary] = useState<AuditSummary | null>(null);
+  const [exportingFormat, setExportingFormat] = useState<'csv' | 'json' | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('ALL');
+  const [selectedStatus, setSelectedStatus] = useState('ALL');
   const [loading, setLoading] = useState(true);
   const [processingLoanId, setProcessingLoanId] = useState<string | null>(null);
   const [returnModalLoan, setReturnModalLoan] = useState<Loan | null>(null);
@@ -47,29 +68,52 @@ export const CustodianDashboard: React.FC = () => {
   const [returnNotes, setReturnNotes] = useState('');
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     try {
       setLoading(true);
-      const [loansRes, itemsRes] = await Promise.all([
+      const itemsUrl = buildItemsQueryUrl(searchQuery, selectedCategory, selectedStatus);
+      const [loansRes, itemsRes, auditRes] = await Promise.all([
         fetch('/api/custodian/loans', { headers: { Authorization: `Bearer ${token}` } }),
-        fetch('/api/items', { headers: { Authorization: `Bearer ${token}` } })
+        fetch(itemsUrl, { headers: { Authorization: `Bearer ${token}` } }),
+        fetch('/api/custodian/export?format=json', { headers: { Authorization: `Bearer ${token}` } })
       ]);
 
       const loansData = await loansRes.json();
       const itemsData = await itemsRes.json();
+      const auditData = await auditRes.json();
 
       if (loansData.success) setLoans(loansData.loans);
-      if (itemsData.success) setItems(itemsData.items);
+      if (auditRes.ok && auditData.success) setAuditSummary(auditData.summary);
+      if (!itemsRes.ok || !itemsData.success) {
+        throw new Error(itemsData.error?.message || 'Failed to fetch department inventory.');
+      }
+
+      setItems(itemsData.items);
+      if (itemsData.items.length > 0) {
+        setCategories((prev) => {
+          const merged = new Set([...prev, ...itemsData.items.map((item: Item) => item.category)]);
+          return Array.from(merged).sort();
+        });
+      }
     } catch (err: any) {
       setFeedback({ type: 'error', message: err.message || 'Failed to fetch custodian operations data.' });
     } finally {
       setLoading(false);
     }
-  };
+  }, [token, searchQuery, selectedCategory, selectedStatus]);
 
   useEffect(() => {
-    fetchData();
-  }, [token]);
+    const timer = setTimeout(() => {
+      fetchData();
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [fetchData]);
+
+  const handleClearFilters = () => {
+    setSearchQuery('');
+    setSelectedCategory('ALL');
+    setSelectedStatus('ALL');
+  };
 
   const handleCheckout = async (loanId: string, itemTitle: string, borrowerName: string) => {
     setFeedback(null);
@@ -144,6 +188,44 @@ export const CustodianDashboard: React.FC = () => {
     }
   };
 
+  const handleExportAudit = async (format: 'csv' | 'json') => {
+    setFeedback(null);
+    setExportingFormat(format);
+
+    try {
+      const res = await fetch(`/api/custodian/export?format=${format}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => null);
+        throw new Error(errData?.error?.message || `Failed to export ${format.toUpperCase()} audit report.`);
+      }
+
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = format === 'csv' ? 'inventory-audit-report.csv' : 'inventory-audit-report.json';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+
+      setFeedback({
+        type: 'success',
+        message: `Inventory audit report downloaded (${link.download}).`
+      });
+    } catch (err: any) {
+      setFeedback({
+        type: 'error',
+        message: err.message || 'Audit export failed.'
+      });
+    } finally {
+      setExportingFormat(null);
+    }
+  };
+
   const pendingRequests = loans.filter((l) => l.status === 'REQUESTED');
   const activeLoans = loans.filter((l) => l.status === 'ACTIVE');
 
@@ -163,6 +245,84 @@ export const CustodianDashboard: React.FC = () => {
           {feedback.message}
         </div>
       )}
+
+      {/* Inventory Audit Summary & Export Section (F-07) */}
+      <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '20px' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '16px' }}>
+          <div>
+            <h2 style={{ margin: 0, fontSize: '18px', color: '#1e293b' }}>
+              📑 Inventory Audit Log &amp; Reporting Export
+            </h2>
+            <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: '#64748b' }}>
+              Department loan lifecycle metrics and downloadable audit records (Custodian only).
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: '10px' }}>
+            <button
+              type="button"
+              onClick={() => handleExportAudit('csv')}
+              disabled={exportingFormat !== null}
+              style={{
+                padding: '8px 14px',
+                fontSize: '13px',
+                fontWeight: 600,
+                borderRadius: '6px',
+                border: 'none',
+                cursor: exportingFormat !== null ? 'not-allowed' : 'pointer',
+                background: '#0f766e',
+                color: '#fff'
+              }}
+            >
+              {exportingFormat === 'csv' ? 'Exporting CSV...' : 'Download CSV Audit Report'}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExportAudit('json')}
+              disabled={exportingFormat !== null}
+              style={{
+                padding: '8px 14px',
+                fontSize: '13px',
+                fontWeight: 600,
+                borderRadius: '6px',
+                border: '1px solid #cbd5e1',
+                cursor: exportingFormat !== null ? 'not-allowed' : 'pointer',
+                background: '#f8fafc',
+                color: '#1e293b'
+              }}
+            >
+              {exportingFormat === 'json' ? 'Exporting JSON...' : 'Download JSON'}
+            </button>
+          </div>
+        </div>
+
+        {auditSummary && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '12px' }}>
+            {[
+              { label: 'Total Loans', value: auditSummary.totalLoans, color: '#1e3a8a' },
+              { label: 'Active Loans', value: auditSummary.activeLoans, color: '#1d4ed8' },
+              { label: 'Overdue Loans', value: auditSummary.overdueLoans, color: '#b91c1c' },
+              { label: 'Returned Loans', value: auditSummary.returnedLoans, color: '#15803d' },
+              { label: 'Damaged / Maint.', value: auditSummary.damagedItems, color: '#b45309' },
+              { label: 'Total Fines', value: `$${auditSummary.totalPenaltyFines.toFixed(2)}`, color: '#991b1b' }
+            ].map((kpi) => (
+              <div
+                key={kpi.label}
+                style={{
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: '8px',
+                  padding: '10px 12px'
+                }}
+              >
+                <div style={{ fontSize: '12px', color: '#64748b' }}>{kpi.label}</div>
+                <div style={{ fontSize: '18px', fontWeight: 700, color: kpi.color, marginTop: '2px' }}>
+                  {kpi.value}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       {/* Pending Borrow Requests Section */}
       <section style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '20px' }}>
@@ -472,6 +632,40 @@ export const CustodianDashboard: React.FC = () => {
           Real-time exclusivity and availability status across all department assets.
         </p>
 
+        <CatalogFilterBar
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          selectedCategory={selectedCategory}
+          onCategoryChange={setSelectedCategory}
+          selectedStatus={selectedStatus}
+          onStatusChange={setSelectedStatus}
+          categories={categories}
+          onClearFilters={handleClearFilters}
+          totalDisplayed={items.length}
+        />
+
+        {loading ? (
+          <p style={{ color: '#64748b', fontSize: '14px' }}>Loading department inventory...</p>
+        ) : items.length === 0 ? (
+          <div style={{ padding: '20px', textAlign: 'center', color: '#64748b', fontSize: '14px' }}>
+            <p style={{ margin: '0 0 10px 0' }}>No department assets match the current search or filter criteria.</p>
+            <button
+              type="button"
+              onClick={handleClearFilters}
+              style={{
+                padding: '6px 14px',
+                fontSize: '13px',
+                fontWeight: 600,
+                borderRadius: '6px',
+                border: '1px solid #cbd5e1',
+                background: '#f8fafc',
+                cursor: 'pointer'
+              }}
+            >
+              Clear Filters
+            </button>
+          </div>
+        ) : (
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '14px' }}>
             <thead>
@@ -489,38 +683,14 @@ export const CustodianDashboard: React.FC = () => {
                   <td style={{ padding: '12px', color: '#64748b', fontFamily: 'monospace' }}>{item.serialNumber}</td>
                   <td style={{ padding: '12px', color: '#475569' }}>{item.category}</td>
                   <td style={{ padding: '12px' }}>
-                    <span
-                      style={{
-                        padding: '3px 8px',
-                        borderRadius: '12px',
-                        fontSize: '12px',
-                        fontWeight: 600,
-                        background:
-                          item.status === 'MAINTENANCE'
-                            ? '#fee2e2'
-                            : item.isAvailable
-                            ? '#dcfce7'
-                            : '#fee2e2',
-                        color:
-                          item.status === 'MAINTENANCE'
-                            ? '#b91c1c'
-                            : item.isAvailable
-                            ? '#15803d'
-                            : '#b91c1c'
-                      }}
-                    >
-                      {item.status === 'MAINTENANCE'
-                        ? '⚠️ Maintenance'
-                        : item.isAvailable
-                        ? '● Available'
-                        : '○ Checked Out'}
-                    </span>
+                    <CatalogStatusBadge catalogStatus={item.catalogStatus} isAvailable={item.isAvailable} />
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+        )}
       </section>
     </div>
   );
