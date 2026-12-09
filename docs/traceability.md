@@ -20,10 +20,10 @@ This matrix establishes complete traceability from Baseline Requirements (FR, BR
 | **NFR-02** | Protected routes reject unauthenticated | `F-01` | Auth & Access Control | Sprint 1 | `AC-04` | `TEST-AUTH-03` | Automated API (Supertest) |
 | **NFR-03** | API responses within 300ms | `F-01`, `F-02` | System Baseline | Sprint 1 | `AC-01`, `AC-08` | `TEST-PERF-01` | Automated Benchmark / Test suite timing |
 | **FR-08** | Equipment return & condition grading | `F-03` | Return & Check-in | Sprint 2 | `AC-15`, `AC-16`, `AC-17` | `TEST-RET-01`, `TEST-RET-02`, `TEST-RET-03` | Automated API (Supertest) + UI |
-| **FR-09** | Due dates & overdue calculation | `F-04` | Due Date Management | Sprint 2 | `AC-18`, `AC-19` | `TEST-DUE-01`, `TEST-DUE-02` | Automated Unit/API |
-| **FR-10** | Multi-item batch borrowing | `F-05` | Batch Requests | Sprint 3 | `AC-20`, `AC-21`, `AC-22` | `TEST-BAT-01`, `TEST-BAT-02` | Automated API + UI |
-| **FR-11** | Item search and category filtering | `F-06` | Catalog Search & Filter | Sprint 3 | Planned | TBD (Sprint 3 Final) | React UI + API query |
-| **FR-12** | Audit log & inventory reporting export | `F-07` | Inventory Reporting | Sprint 3 | Planned | TBD (Sprint 3 Final) | Automated System Test |
+| **FR-09** | Due dates & overdue calculation | `F-04` | Due Date Management | Sprint 2 | `AC-18`, `AC-19` | `TEST-DUE-01`, `TEST-DUE-02`, `TEST-DUE-03` | Automated Unit/API + UI |
+| **FR-10** | Multi-item batch borrowing | `F-05` | Batch Borrowing | Sprint 3 | `AC-20`, `AC-21`, `AC-22` | `TEST-BAT-01`, `TEST-BAT-02`, `TEST-BAT-03` | Automated API + UI |
+| **FR-11** | Item search and category/status filtering | `F-06` | Catalog Search & Filter | Sprint 3 | `AC-23`, `AC-24` | `TEST-SRC-01`, `TEST-SRC-02` | Automated API (Supertest) + React UI |
+| **FR-12** | Audit log & inventory reporting export | `F-07` | Inventory Audit & Export | Sprint 3 | `AC-25`, `AC-26` | `TEST-EXP-01`, `TEST-EXP-02` | Automated API (Supertest) + React UI |
 
 ---
 
@@ -74,7 +74,32 @@ This matrix establishes complete traceability from Baseline Requirements (FR, BR
 - **Preconditions:** Active loan exists.
 - **Steps & Assertions:**
   1. Borrower sends `POST /api/loans/:id/return`.
-  2. Assert HTTP `403 Forbidden` (`FORBIDDEN_ROLE`).
+  2. Assert HTTP `403 Forbidden` (`AUTH_FORBIDDEN`).
+
+### TEST-DUE-01: Checkout Due Date Assignment (Sprint 2 / F-04)
+- **Target Requirements:** `FR-09`, `AC-18`
+- **Execution Engine:** Vitest + Supertest
+- **Preconditions:** Loan is in `REQUESTED` status.
+- **Steps & Assertions:**
+  1. Custodian sends `POST /api/loans/:id/checkout`.
+  2. Assert HTTP `200 OK` and `loan.status === 'ACTIVE'`.
+  3. Assert `loan.dueAt` equals `checkedOutAt + 7 calendar days` (within tolerance).
+
+### TEST-DUE-02: Overdue Status Detection & Accrued Fine Calculation (Sprint 2 / F-04)
+- **Target Requirements:** `FR-09`, `BR-08`, `AC-19`
+- **Execution Engine:** Vitest + Supertest
+- **Preconditions:** Active loan exists with `dueAt` 3 days in the past.
+- **Steps & Assertions:**
+  1. Borrower queries `GET /api/loans/my-loans`.
+  2. Assert `isOverdue === true`, `daysOverdue === 3`, and `accruedFine === 15.0` ($5.00/day).
+
+### TEST-DUE-03: Overdue Loan Return Finalizes Accrued Fine (Sprint 2 / F-04)
+- **Target Requirements:** `FR-08`, `FR-09`, `BR-08`, `AC-15`, `AC-19`
+- **Execution Engine:** Vitest + Supertest
+- **Preconditions:** Active loan exists with `dueAt` 2 days in the past.
+- **Steps & Assertions:**
+  1. Custodian sends `POST /api/loans/:id/return` with `{ conditionGrade: "GOOD" }`.
+  2. Assert HTTP `200 OK`, `loan.status === 'RETURNED'`, `loan.penaltyFine === 10.0` persisted in PostgreSQL, and item availability restored.
 
 ### TEST-BAT-01: Multi-Item Batch Request Atomic Success (Sprint 3 / F-05)
 - **Target Requirements:** `FR-10`, `BR-09`, `AC-20`
@@ -93,3 +118,55 @@ This matrix establishes complete traceability from Baseline Requirements (FR, BR
   1. Borrower sends `POST /api/loans/batch` with 2 items.
   2. Assert HTTP `409 Conflict` (`LOAN_LIMIT_EXCEEDED`).
   3. Assert database loan count for borrower remains strictly 1 (atomic rollback).
+
+### TEST-BAT-03: Batch Request Partial Availability Rollback (Sprint 3 / F-05)
+- **Target Requirements:** `BR-01`, `BR-09`, `AC-22`
+- **Execution Engine:** Vitest + Supertest
+- **Preconditions:** Batch contains 1 available item and 1 unavailable item.
+- **Steps & Assertions:**
+  1. Borrower sends `POST /api/loans/batch` with `[itemAvailable.id, itemUnavailable.id]`.
+  2. Assert HTTP `409 Conflict` (`ITEM_UNAVAILABLE`).
+  3. Assert database contains zero new loan records for `itemAvailable`.
+
+### TEST-SRC-01: Catalog Keyword Search (Sprint 3 / F-06)
+- **Target Requirements:** `FR-11`, `AC-23`
+- **Execution Engine:** Vitest + Supertest
+- **Preconditions:** Multiple items exist across distinct titles, serial numbers, and categories.
+- **Steps & Assertions:**
+  1. Authenticated user sends `GET /api/items?q=Oscilloscope` (title match) and `GET /api/items?q=SN-` (serial number match).
+  2. Assert HTTP `200 OK` returning only matching items case-insensitively.
+  3. Send `GET /api/items?q=NONEXISTENT_XYZ` -> assert HTTP `200 OK` with `items: []`.
+
+### TEST-SRC-02: Catalog Category/Status Filter & Auth/Validation Guard (Sprint 3 / F-06)
+- **Target Requirements:** `FR-11`, `NFR-02`, `AC-24`
+- **Execution Engine:** Vitest + Supertest
+- **Preconditions:** Items exist in `AVAILABLE`, `PENDING_APPROVAL`, `CHECKED_OUT`, and `MAINTENANCE` states.
+- **Steps & Assertions:**
+  1. Authenticated user sends `GET /api/items?status=MAINTENANCE` -> assert only `MAINTENANCE` items returned.
+  2. Send `GET /api/items?status=INVALID_ENUM` -> assert HTTP `400 Bad Request` (`INVALID_FILTER`).
+  3. Send unauthenticated `GET /api/items?q=Oscilloscope` -> assert HTTP `401 Unauthorized`.
+
+### TEST-EXP-01: Custodian Inventory Audit Export CSV & JSON (Sprint 3 / F-07)
+- **Target Requirements:** `FR-12`, `AC-25`
+- **Execution Engine:** Vitest + Supertest
+- **Preconditions:** Completed, active, and overdue loans exist in PostgreSQL (including `conditionGrade` and `penaltyFine`).
+- **Steps & Assertions:**
+  1. Custodian sends `GET /api/custodian/export?format=csv` -> assert HTTP `200 OK`, `Content-Type: text/csv`, header row present, and loan audit data included.
+  2. Custodian sends `GET /api/custodian/export?format=json` -> assert HTTP `200 OK` with `summary` metrics and `records` array.
+  3. Custodian sends `GET /api/custodian/export?format=xml` -> assert HTTP `400 Bad Request` (`INVALID_FORMAT`).
+
+### TEST-EXP-02: Audit Export Authentication & Role Protection (Sprint 3 / F-07)
+- **Target Requirements:** `FR-12`, `NFR-02`, `AC-26`
+- **Execution Engine:** Vitest + Supertest
+- **Preconditions:** Valid Borrower and Custodian JWTs exist.
+- **Steps & Assertions:**
+  1. Unauthenticated request to `GET /api/custodian/export` -> assert HTTP `401 Unauthorized`.
+  2. Authenticated Borrower requests `GET /api/custodian/export` -> assert HTTP `403 Forbidden` (`AUTH_FORBIDDEN`).
+
+### TEST-PERF-01: Local API Latency Verification (NFR-03)
+- **Target Requirements:** `NFR-03`
+- **Execution Engine:** Vitest + Supertest (`performance.now()`)
+- **Preconditions:** Local API & PostgreSQL test database running.
+- **Steps & Assertions:**
+  1. Measure elapsed execution time for `POST /api/auth/login`, `GET /api/items?q=...`, `POST /api/loans/request`, `POST /api/loans/:id/checkout`, and `GET /api/custodian/export`.
+  2. Assert every core operation completes in `< 300ms`.

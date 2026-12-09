@@ -21,20 +21,22 @@ The **Inventory and Borrowing System** provides a reliable, centralized web plat
   - Enforces exclusivity and availability constraints.
 
 ### 3. Product Scope & Explicit Exclusions
-#### In Scope (Baseline & Evolution):
-- Real authentication with password hashing and token lifecycle.
-- Role-based authorization for Borrower and Custodian roles.
-- Inventory item catalog with item state (`isAvailable`).
-- Loan lifecycle: Requesting an item -> Custodian checkout -> Active loan.
-- Enforced single-item exclusivity and duplicate prevention.
-- Automated API and unit test verification.
+#### In Scope (Baseline & Three-Sprint Evolution):
+- Real authentication with password hashing (`bcrypt >= 10` rounds) and JWT token lifecycle (`F-01`).
+- Role-based authorization for Borrower and Custodian roles (`F-01`).
+- Inventory item catalog with tri-state / maintenance status and single-item exclusivity (`F-02`, `DEF-01`).
+- Full loan lifecycle: Request -> Custodian Checkout Approval (`dueAt` +7 days) -> Active Loan -> Return & Condition Grading (`GOOD`, `FAIR`, `DAMAGED` quarantine) -> Overdue Penalty Engine (`$5.00/day`) (`F-02`, `F-03`, `F-04`).
+- Adaptive per-borrower concurrent loan quota (`BR-04`: max 2 `REQUESTED`/`ACTIVE` loans) and atomic multi-item batch borrowing (`F-05`).
+- Real-time catalog keyword search & category/status filtering (`F-06`) and Custodian inventory audit & CSV/JSON reporting export (`F-07`).
+- Automated unit, integration, regression, and NFR verification via Vitest + Supertest.
 
-#### Explicit Exclusions (Out of Scope for Sprint 1):
-- Self-registration / email verification (seeded accounts are used).
+#### Explicit Exclusions (Out of Scope):
+- Self-registration / email verification (seeded synthetic accounts are used).
 - Automated barcode/RFID scanner hardware integration.
-- Penalty fines or electronic payment gateways.
-- Multi-item bundle checkout (Sprint 1 tracks individual distinct items).
-- Third-party email / SMS notification dispatchers (synthetic in-app notifications only).
+- External electronic payment gateway settlement (penalties are tracked and finalized internally as financial records).
+- Third-party email / SMS notification dispatchers (in-app status alerts only).
+
+*Note on Scope Evolution:* Penalty tracking and multi-item batch checkout were originally deferred out of Sprint 1 baseline scope, then formally brought into scope during Sprint 2 (`F-04`) and Sprint 3 (`F-05`) via Deliverable 2 contracts (PR #51).
 
 ---
 
@@ -49,7 +51,8 @@ The **Inventory and Borrowing System** provides a reliable, centralized web plat
 - **FR-08 (Equipment Return & Condition Grading - Sprint 2):** The system shall permit a custodian to check in an active equipment loan (`POST /api/loans/:id/return`), record the physical condition assessment (`GOOD`, `FAIR`, or `DAMAGED`), add return notes, and automatically update item availability status.
 - **FR-09 (Due Dates & Overdue Penalty Engine - Sprint 2):** The system shall assign a return due timestamp (`dueAt`, default 7 calendar days) upon checkout approval, detect overdue loans past `dueAt`, and compute accrued daily overdue penalty fines.
 - **FR-10 (Multi-Item Batch Borrowing - Sprint 3):** The system shall allow an authenticated borrower to submit a single transactional batch request (`POST /api/loans/batch`) for up to 2 items simultaneously, ensuring atomic insertion and strict quota enforcement.
-- **FR-11 (Inventory Search & Filter - Sprint 3):** The system shall allow users to search equipment by title, serial number, or category, and filter items by real-time status.
+- **FR-11 (Inventory Search & Filter - Sprint 3):** The system shall allow authenticated users to search equipment by keyword (`title`, `serialNumber`, or `category`) and filter items by category and real-time catalog status (`AVAILABLE`, `PENDING_APPROVAL`, `CHECKED_OUT`, `MAINTENANCE`) via `GET /api/items` and dashboard filter controls.
+- **FR-12 (Inventory Audit Log & Reporting Export - Sprint 3):** The system shall allow an authenticated `CUSTODIAN` to inspect inventory/loan audit summary metrics and export historical loan records (including item metadata, borrower identity, loan status, condition grade, penalty fine, and lifecycle timestamps) in `CSV` or `JSON` format via `GET /api/custodian/export`.
 
 ---
 
@@ -89,17 +92,21 @@ The **Inventory and Borrowing System** provides a reliable, centralized web plat
 - **AC-20 (Batch Borrow Atomic Success):** Borrower with 0 active loans submitting batch of 2 available items receives HTTP 201 Created with 2 loan records created in `REQUESTED` status.
 - **AC-21 (Batch Borrow Quota Violation):** Borrower submitting batch where (batch size + current active loans) > 2 receives HTTP 409 Conflict `LOAN_LIMIT_EXCEEDED`, and zero rows are inserted.
 - **AC-22 (Batch Borrow Partial Availability Rollback):** If 1 of the items in a batch request is already checked out, the entire batch request fails with HTTP 409 Conflict, and zero items are requested.
+- **AC-23 (Catalog Keyword Search):** Authenticated Borrowers and Custodians calling `GET /api/items?q=<keyword>` (or entering a search query in the UI) receive matching items filtered case-insensitively across `title`, `serialNumber`, and `category`; non-matching searches return an empty list (`[]`) with HTTP `200 OK`, and clearing filters restores the full catalog.
+- **AC-24 (Catalog Category/Status Filter & Boundary Handling):** Filtering `GET /api/items` by `category` and/or `status` (`AVAILABLE`, `PENDING_APPROVAL`, `CHECKED_OUT`, `MAINTENANCE`) returns items matching all supplied predicates while preserving `DEF-01` and `BR-07` statuses. Supplying an unrecognized `status` filter returns HTTP `400 Bad Request` (`INVALID_FILTER`). Unauthenticated requests return HTTP `401 Unauthorized`.
+- **AC-25 (Custodian Audit Export - CSV & JSON):** An authenticated `CUSTODIAN` calling `GET /api/custodian/export?format=csv` (default) or `format=json` receives HTTP `200 OK` containing loan audit records (`loanId`, `itemTitle`, `serialNumber`, `category`, `borrowerName`, `borrowerEmail`, `status`, `conditionGrade`, `penaltyFine`, `requestedAt`, `checkedOutAt`, `dueAt`, `returnedAt`). Requesting an unsupported `format` returns HTTP `400 Bad Request` (`INVALID_FORMAT`).
+- **AC-26 (Audit Export RBAC & Authentication Guard):** Calling `GET /api/custodian/export` without a valid JWT returns HTTP `401 Unauthorized`; calling it with a `BORROWER` JWT returns HTTP `403 Forbidden` (`AUTH_FORBIDDEN`).
 
 ---
 
-### 6. Non-Functional Requirements (NFR)
-- **NFR-01 (Credential Security):** Passwords must never be stored in plaintext. Passwords must be hashed using a standard cryptographic function (`bcrypt` with at least 10 salt rounds) before database persistence. Verified by backend unit/integration tests in Sprint 1.
-- **NFR-02 (Access Control Enforcement):** Unauthenticated requests to protected endpoints must be rejected with HTTP `401 Unauthorized` without leaking internal data. Verified by automated API tests in Sprint 1.
-- **NFR-03 (Response Latency):** Core API operations (login, catalog fetch, loan request, checkout) shall complete within 300ms under local testing conditions.
+### 7. Non-Functional Requirements (NFR)
+- **NFR-01 (Credential Security):** Passwords must never be stored in plaintext. Passwords must be hashed using a standard cryptographic function (`bcrypt` with at least 10 salt rounds) before database persistence. Verified by backend unit/integration tests in Sprint 1 (`TEST-AUTH-05`).
+- **NFR-02 (Access Control Enforcement):** Unauthenticated requests to protected endpoints (including post-Sprint-1 endpoints `/api/loans/batch`, `/api/loans/:id/return`, `/api/custodian/export`, and `/api/items`) must be rejected with HTTP `401 Unauthorized` without leaking internal data (`TEST-AUTH-03`, `TEST-SRC-02`, `TEST-EXP-02`).
+- **NFR-03 (Response Latency):** Core API operations (`login`, `catalog fetch/search`, `loan request`, `checkout`, and `audit export`) shall complete within 300ms under local testing conditions (`TEST-PERF-01`).
 
 ---
 
-### 7. Significant Assumptions & Design Decisions
-1. **Monolithic Architecture:** A single Node.js/Express backend serving a REST API to a React Single Page Application (SPA), using Prisma ORM with SQLite for local development and seamless migration to PostgreSQL for GCP containerization in Lab 5.
+### 8. Significant Assumptions & Design Decisions
+1. **Monolithic Architecture:** A single Node.js/Express backend serving a REST API to a React Single Page Application (SPA), using Prisma ORM with PostgreSQL 16 (containerized locally via Docker and hosted on Cloud SQL in GCP production).
 2. **Item Tracking Model:** Equipment is tracked as individual unique assets (with distinct serial/asset numbers) rather than pooled stock quantities.
 3. **Session Management:** Stateless JSON Web Tokens (JWT) passed via the `Authorization: Bearer <token>` header, verified on every protected request by Express middleware.
